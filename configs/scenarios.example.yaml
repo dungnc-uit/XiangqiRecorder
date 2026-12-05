@@ -5,23 +5,24 @@
 #   backend       : Bộ nhận diện quân cờ (yolo | ric-cnn-hough | ric-cnn-ellipse)
 #   source        : Đường dẫn thư mục ảnh tĩnh, file video hoặc URL IP Camera
 #   corners       : Đường dẫn file JSON 4 góc bàn cờ (khuyến nghị lưu kèm image_size bằng xiangqi-calibrate)
-#   baseline_uci  : Chuỗi nước đi UCI chuẩn (phân cách bằng dấu cách) để đối chiếu độ chính xác
+#   uci_log       : Đường dẫn file .txt chứa chuỗi nước đi UCI chuẩn để đối chiếu độ chính xác
 #   orientation   : Hướng xoay camera ("0" | "90_cw" | "90_ccw")
 #   red_at_bottom : true nếu phe Đỏ ở cạnh dưới bàn cờ, false nếu phe Đỏ ở cạnh trên
 #
 # Các trường tùy chọn có thể bổ sung khi cần:
-#   log           : Đường dẫn file biên bản .txt đầu ra (mặc định: outputs/logs/<name>.txt)
+#   log           : Đường dẫn file biên bản .txt đầu ra (mặc định: outputs/logs/benchmark/<name>.txt)
 #   model         : Ghi đè đường dẫn trọng số mô hình (.pt hoặc .pth)
 #   anchor_x      : Tọa độ neo ngang trong bbox (mặc định: 0.50)
 #   anchor_y      : Tọa độ neo dọc trong bbox (mặc định: 0.50)
 #   black_first   : true nếu bên Đen đi trước trong ván đấu mẫu (mặc định: false)
+#   min_accuracy  : Ghi đè ngưỡng PASS (%) riêng cho kịch bản này
 
 scenarios:
   - name: "demo_yolo_90cw_static"
     backend: "yolo"
     source: "data/experiments/dataset_van_co_90_60_cropted"
     corners: "configs/corners/board_corners_90_60_cropted.json"
-    baseline_uci: "h2e2 h9g7 h0g2 i9h9 i0h0 b9c7 c3c4 g6g5"
+    uci_log: "data/raw_videos/base_line_log/90_60_uci_log.txt"
     orientation: "90_cw"
     red_at_bottom: false
     # log: "outputs/logs/demo_yolo_90cw_static.txt"
@@ -33,14 +34,14 @@ scenarios:
     backend: "ric-cnn-ellipse"
     source: "data/experiments/dataset_van_co_90_60_cropted"
     corners: "configs/corners/board_corners_90_60_cropted.json"
-    baseline_uci: "h2e2 h9g7 h0g2 i9h9 i0h0 b9c7 c3c4 g6g5"
+    uci_log: "data/raw_videos/base_line_log/90_60_uci_log.txt"
     orientation: "90_cw"
     red_at_bottom: false
 
   - name: "demo_ric_cnn_hough_topdown"
     backend: "ric-cnn-hough"
-    source: "data/experiments/dataset_van_co_90_90"
-    corners: "configs/corners/board_corners_90_90.json"
-    baseline_uci: "h2e2 h9g7 h0g2 i9h9 i0h0 b9c7 c3c4 g6g5"
+    source: "data/experiments/dataset_0_45_adjusted/images"
+    corners: "configs/corners/board_corners_0_45_adjusted_images.json"
+    uci_log: "data/raw_videos/base_line_log/0_45_uci_log.txt"
     orientation: "0"
-    red_at_bottom: true
+    red_at_bottom: false

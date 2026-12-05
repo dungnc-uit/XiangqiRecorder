@@ -8,7 +8,11 @@ from pathlib import Path
 
 from xiangqi_recorder.config import AppConfig, load_config
 from xiangqi_recorder.constants import ORIENTATION_CYCLE
-from xiangqi_recorder.pipeline.runner import run_recording_pipeline
+from xiangqi_recorder.pipeline.auto_init import ROI_MODES, AutoInitConfig
+from xiangqi_recorder.pipeline.runner import (
+    run_auto_recording_pipeline,
+    run_recording_pipeline,
+)
 from xiangqi_recorder.recognition import normalize_backend_name
 
 DEFAULT_CONFIG_PATH = Path("configs/default.yaml")
@@ -22,10 +26,10 @@ CLI_BACKEND_CHOICES: tuple[str, ...] = (
 )
 
 
-def build_record_parser() -> argparse.ArgumentParser:
-    """Tạo ArgumentParser cho lệnh xiangqi-record."""
+def build_record_parser(prog: str = "xiangqi-record") -> argparse.ArgumentParser:
+    """Tạo ArgumentParser cho lệnh xiangqi-record (và alias xiangqi-auto-record)."""
     parser = argparse.ArgumentParser(
-        prog="xiangqi-record",
+        prog=prog,
         description="Tự động nhận diện quân cờ tướng và ghi biên bản ván đấu.",
     )
     parser.add_argument(
@@ -44,13 +48,13 @@ def build_record_parser() -> argparse.ArgumentParser:
         "--source",
         type=str,
         default=None,
-        help="Thư mục ảnh, file video hoặc URL IP Camera.",
+        help="Thư mục ảnh, file video, chỉ số webcam hoặc URL IP Camera (RTSP/HTTP).",
     )
     parser.add_argument(
         "--corners",
         type=str,
         default=None,
-        help="Đường dẫn file JSON chứa tọa độ 4 góc bàn cờ.",
+        help="Đường dẫn file JSON chứa tọa độ 4 góc bàn cờ (không cần khi dùng --auto-init).",
     )
     parser.add_argument(
         "--log",
@@ -118,6 +122,74 @@ def build_record_parser() -> argparse.ArgumentParser:
         default=None,
         help="Giới hạn số khung hình xử lý tối đa.",
     )
+
+    auto_group = parser.add_argument_group(
+        "Auto-Calibration (--auto-init)",
+        "Tự động canh khung ROI, 4 góc và chiều bàn cờ từ IP Camera/video bằng 4 quân Xe.",
+    )
+    auto_group.add_argument(
+        "--auto-init",
+        action="store_true",
+        help="Bật chế độ tự động canh khung bằng Sliding Window + 4 quân Xe (không cần --corners).",
+    )
+    auto_group.add_argument(
+        "--roi-mode",
+        choices=ROI_MODES,
+        default="square-crop",
+        help=(
+            "Chế độ chuẩn hóa ROI cho YOLO: square-crop (vuông 1:1 từ ảnh gốc, tự fallback "
+            "letterbox nếu vượt biên - mặc định) | letterbox (cắt ôm bàn + đệm viền xám 114 "
+            "thành 1:1) | tight (cắt chữ nhật ôm sát bàn)."
+        ),
+    )
+    auto_group.add_argument(
+        "--window-size",
+        type=int,
+        default=640,
+        help="Kích thước ô cửa sổ trượt khi Auto-Calibration (mặc định: 640).",
+    )
+    auto_group.add_argument(
+        "--overlap",
+        type=float,
+        default=0.25,
+        help="Tỷ lệ chồng lấn giữa các ô trượt (0.0 -> <1.0, mặc định: 0.25).",
+    )
+    auto_group.add_argument(
+        "--roi-padding",
+        type=float,
+        default=0.07,
+        help="Tỷ lệ lề mở rộng quanh 4 quân Xe khi cắt ROI (mặc định: 0.07).",
+    )
+    auto_group.add_argument(
+        "--min-board-area",
+        type=float,
+        default=10000.0,
+        help="Diện tích tối thiểu (px^2) của tứ giác 4 quân Xe hợp lệ (mặc định: 10000).",
+    )
+    auto_group.add_argument(
+        "--max-init-attempts",
+        type=int,
+        default=None,
+        help="Số khung hình thử tối đa trong bước Auto-Calibration (tránh chờ vô hạn).",
+    )
+    auto_group.add_argument(
+        "--init-timeout",
+        type=float,
+        default=None,
+        help="Thời gian chờ tối đa (giây) cho bước Auto-Calibration.",
+    )
+    auto_group.add_argument(
+        "--retry-interval",
+        type=float,
+        default=0.30,
+        help="Khoảng nghỉ (giây) giữa các lần thử lại kèm xả buffer trên luồng live (mặc định: 0.30).",
+    )
+    auto_group.add_argument(
+        "--save-corners",
+        type=str,
+        default=None,
+        help="Lưu tọa độ 4 góc ROI vừa canh chỉnh tự động ra file JSON (kèm image_size).",
+    )
     return parser
 
 
@@ -169,17 +241,56 @@ def resolve_record_config(args: argparse.Namespace) -> AppConfig:
     return config
 
 
-def record_cmd(argv: Sequence[str] | None = None) -> int:
-    """Entrypoint chính của lệnh `xiangqi-record`."""
-    parser = build_record_parser()
+def resolve_auto_init_config(args: argparse.Namespace) -> AutoInitConfig:
+    """Tạo AutoInitConfig từ các tham số dòng lệnh."""
+    return AutoInitConfig(
+        window_size=args.window_size,
+        overlap=args.overlap,
+        roi_mode=args.roi_mode,
+        roi_padding_ratio=args.roi_padding,
+        min_area_px=args.min_board_area,
+        max_attempts=args.max_init_attempts,
+        timeout_seconds=args.init_timeout,
+        retry_interval=args.retry_interval,
+    )
+
+
+def record_cmd(
+    argv: Sequence[str] | None = None,
+    *,
+    force_auto_init: bool = False,
+    prog: str = "xiangqi-record",
+) -> int:
+    """Entrypoint chính của lệnh `xiangqi-record` (và alias `xiangqi-auto-record`)."""
+    parser = build_record_parser(prog=prog)
     args = parser.parse_args(argv)
     config = resolve_record_config(args)
-    run_recording_pipeline(
-        config,
-        no_gui=args.no_gui,
-        max_frames=args.max_frames,
-    )
+
+    if force_auto_init or args.auto_init:
+        auto_cfg = resolve_auto_init_config(args)
+        try:
+            run_auto_recording_pipeline(
+                config,
+                auto_init_config=auto_cfg,
+                no_gui=args.no_gui,
+                max_frames=args.max_frames,
+                save_corners_path=args.save_corners,
+            )
+        except KeyboardInterrupt as exc:
+            print(f"\n[HỆ THỐNG] {exc}")
+            return 0
+    else:
+        run_recording_pipeline(
+            config,
+            no_gui=args.no_gui,
+            max_frames=args.max_frames,
+        )
     return 0
+
+
+def auto_record_cmd(argv: Sequence[str] | None = None) -> int:
+    """Entrypoint alias `xiangqi-auto-record` (tự động bật --auto-init)."""
+    return record_cmd(argv, force_auto_init=True, prog="xiangqi-auto-record")
 
 
 if __name__ == "__main__":

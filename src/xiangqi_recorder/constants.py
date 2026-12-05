@@ -19,6 +19,10 @@ DEFAULT_STABLE_FRAMES_REQUIRED = 12
 
 IGNORE_CLASSES: frozenset[str] = frozenset({"None", "intersection"})
 
+# Tên class chuẩn khớp với configs/classes.txt và configs/dataset.yaml
+RED_CHARIOT_CLASS = "Red-Chariot"
+BLACK_CHARIOT_CLASS = "Black-Chariot"
+
 DEFAULT_AUTO_FIX_CONFIG: dict[str, bool] = {
     "fix_init_board": True,           # Bù quân thiếu & sửa nhãn sai ở 32 vị trí khởi đầu
     "fix_missing_pieces": True,       # Giữ nguyên quân bị nhận diện sót (None) trong ván

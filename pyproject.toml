@@ -40,6 +40,7 @@ dev = [
 
 [project.scripts]
 xiangqi-record = "xiangqi_recorder.cli:record_cmd"
+xiangqi-auto-record = "xiangqi_recorder.cli:auto_record_cmd"
 xiangqi-calibrate = "xiangqi_recorder.tools.calibrate_board:main"
 xiangqi-eval = "xiangqi_recorder.tools.evaluate_log:main"
 xiangqi-mock-cam = "xiangqi_recorder.tools.mock_camera:main"

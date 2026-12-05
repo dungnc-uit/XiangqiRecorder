@@ -2,14 +2,25 @@
 
 from __future__ import annotations
 
+import copy
+from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 import cv2
+import numpy as np
 
 from xiangqi_recorder.board.geometry import get_board_matrix, get_homography_matrix
 from xiangqi_recorder.board.recorder import MoveRecorder
-from xiangqi_recorder.config import AppConfig, load_corners
+from xiangqi_recorder.config import AppConfig, load_corners, save_corners
 from xiangqi_recorder.constants import ORIENTATION_CYCLE
+from xiangqi_recorder.pipeline.auto_init import (
+    AutoInitConfig,
+    AutoInitResult,
+    apply_roi_transform,
+    is_live_stream_source,
+    run_auto_calibration_loop,
+)
 from xiangqi_recorder.pipeline.visualizer import draw_hud
 from xiangqi_recorder.recognition import PieceDetector, create_detector
 
@@ -25,12 +36,29 @@ def list_images_in_dir(source_dir: str | Path) -> list[Path]:
     return sorted(images)
 
 
+def _open_video_source(source: str) -> cv2.VideoCapture:
+    """Mở nguồn video, URL IP Camera (RTSP/HTTP) hoặc webcam theo chỉ số."""
+    cleaned = source.strip()
+    capture_arg: int | str = int(cleaned) if cleaned.isdigit() else source
+    cap = cv2.VideoCapture(capture_arg)
+    if not cap.isOpened():
+        raise RuntimeError(f"Không thể mở nguồn video/camera: '{source}'")
+    if is_live_stream_source(source):
+        cap.set(cv2.CAP_PROP_BUFFERSIZE, 1)
+    return cap
+
+
 def run_recording_pipeline(
     config: AppConfig,
     detector: PieceDetector | None = None,
     *,
     no_gui: bool = False,
     max_frames: int | None = None,
+    corners_override: Sequence[Sequence[float]] | None = None,
+    roi: tuple[int, int, int, int] | None = None,
+    roi_padding: tuple[int, int, int, int] = (0, 0, 0, 0),
+    existing_cap: Any | None = None,
+    initial_frame: np.ndarray | None = None,
 ) -> MoveRecorder:
     """Chạy luồng nhận diện quân cờ và ghi biên bản từ thư mục ảnh, video hoặc IP Camera.
 
@@ -40,17 +68,24 @@ def run_recording_pipeline(
         no_gui: True để chạy chế độ headless (không gọi cv2.imshow/waitKey), tự động duyệt
             hết toàn bộ ảnh hoặc toàn bộ khung hình video.
         max_frames: Giới hạn số khung hình xử lý tối đa (hữu ích cho kiểm thử tự động).
+        corners_override: Tọa độ 4 góc bàn cờ trực tiếp (bỏ qua đọc file config.corners_file).
+        roi: Vùng cắt cố định (x1, y1, x2, y2) áp dụng lên từng khung hình trước khi nhận diện.
+        roi_padding: Phần đệm viền (pad_top, pad_bottom, pad_left, pad_right) sau khi cắt ROI.
+        existing_cap: Đối tượng VideoCapture đã mở sẵn (tái sử dụng sau bước Auto-Calibration).
+        initial_frame: Khung hình đầu tiên đã đọc sẵn để xử lý ngay không bị bỏ sót.
 
     Returns:
         Đối tượng MoveRecorder chứa lịch sử nước đi và đường dẫn file biên bản đã ghi.
     """
     source_path = Path(config.source)
-    is_image_folder = source_path.is_dir()
+    is_image_folder = existing_cap is None and source_path.is_dir()
 
     image_list: list[Path] = []
-    cap: cv2.VideoCapture | None = None
-    initial_frame = None
+    cap: Any | None = existing_cap
+    owns_cap = existing_cap is None
+    first_pending_frame = initial_frame
     frame_size: tuple[int, int] | None = None
+    pad_top, pad_bottom, pad_left, pad_right = roi_padding
 
     if is_image_folder:
         image_list = list_images_in_dir(source_path)
@@ -59,24 +94,43 @@ def run_recording_pipeline(
         for img_path in image_list:
             probe = cv2.imread(str(img_path))
             if probe is not None:
-                frame_size = (probe.shape[1], probe.shape[0])
+                cropped = apply_roi_transform(probe, roi, roi_padding)
+                frame_size = (cropped.shape[1], cropped.shape[0])
                 break
     else:
-        cap = cv2.VideoCapture(config.source)
-        if not cap.isOpened():
-            raise RuntimeError(f"Không thể mở nguồn video/camera: '{config.source}'")
-        cap_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
-        cap_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
-        if cap_w > 0 and cap_h > 0:
-            frame_size = (cap_w, cap_h)
+        if cap is None:
+            cap = _open_video_source(config.source)
+
+        if roi is not None:
+            frame_size = (
+                (roi[2] - roi[0]) + pad_left + pad_right,
+                (roi[3] - roi[1]) + pad_top + pad_bottom,
+            )
+        elif first_pending_frame is not None:
+            frame_size = (
+                first_pending_frame.shape[1] + pad_left + pad_right,
+                first_pending_frame.shape[0] + pad_top + pad_bottom,
+            )
         else:
-            ret, first_frame = cap.read()
-            if ret and first_frame is not None:
-                initial_frame = first_frame
-                frame_size = (first_frame.shape[1], first_frame.shape[0])
+            cap_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+            cap_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+            if cap_w > 0 and cap_h > 0:
+                frame_size = (cap_w + pad_left + pad_right, cap_h + pad_top + pad_bottom)
+            else:
+                ret, first_frame = cap.read()
+                if ret and first_frame is not None:
+                    first_pending_frame = first_frame
+                    frame_size = (
+                        first_frame.shape[1] + pad_left + pad_right,
+                        first_frame.shape[0] + pad_top + pad_bottom,
+                    )
 
     try:
-        corners = load_corners(config.corners_file, target_image_size=frame_size)
+        if corners_override is not None:
+            corners = [[float(pt[0]), float(pt[1])] for pt in corners_override]
+        else:
+            corners = load_corners(config.corners_file, target_image_size=frame_size)
+
         active_detector = detector if detector is not None else create_detector(config)
 
         anchor_x = config.board.anchor_x
@@ -119,7 +173,9 @@ def run_recording_pipeline(
                 is_image_folder=is_image_folder,
                 image_list=image_list,
                 cap=cap,
-                initial_frame=initial_frame,
+                initial_frame=first_pending_frame,
+                roi=roi,
+                roi_padding=roi_padding,
                 detector=active_detector,
                 recorder=recorder,
                 H=H,
@@ -133,7 +189,9 @@ def run_recording_pipeline(
                 is_image_folder=is_image_folder,
                 image_list=image_list,
                 cap=cap,
-                initial_frame=initial_frame,
+                initial_frame=first_pending_frame,
+                roi=roi,
+                roi_padding=roi_padding,
                 detector=active_detector,
                 recorder=recorder,
                 corners=corners,
@@ -151,7 +209,7 @@ def run_recording_pipeline(
                 max_frames=max_frames,
             )
     finally:
-        if cap is not None:
+        if owns_cap and cap is not None:
             cap.release()
         if not no_gui:
             cv2.destroyAllWindows()
@@ -162,12 +220,84 @@ def run_recording_pipeline(
     return recorder
 
 
+def run_auto_recording_pipeline(
+    config: AppConfig,
+    auto_init_config: AutoInitConfig | None = None,
+    detector: PieceDetector | None = None,
+    *,
+    no_gui: bool = False,
+    max_frames: int | None = None,
+    save_corners_path: str | Path | None = None,
+    cap: Any | None = None,
+    is_live_stream: bool | None = None,
+) -> tuple[AutoInitResult, MoveRecorder]:
+    """Tự động canh khung bàn cờ từ IP Camera/video bằng 4 quân Xe rồi chạy ghi biên bản."""
+    if cap is None and Path(config.source).is_dir():
+        raise ValueError(
+            "Chế độ tự động canh khung (--auto-init) yêu cầu nguồn là luồng IP Camera "
+            "(RTSP/HTTP), webcam hoặc file video, không hỗ trợ thư mục ảnh tĩnh."
+        )
+
+    owns_cap = cap is None
+    active_cap = cap if cap is not None else _open_video_source(config.source)
+    live_flag = (
+        is_live_stream
+        if is_live_stream is not None
+        else (is_live_stream_source(config.source) if cap is None else False)
+    )
+
+    try:
+        active_detector = detector if detector is not None else create_detector(config)
+        init_result, first_valid_frame = run_auto_calibration_loop(
+            active_cap,
+            active_detector,
+            auto_init_config,
+            is_live_stream=live_flag,
+            anchor_x=config.board.anchor_x,
+            anchor_y=config.board.anchor_y,
+            no_gui=no_gui,
+        )
+
+        locked_config = copy.deepcopy(config)
+        locked_config.board.orientation = init_result.orientation
+        locked_config.board.red_at_bottom = init_result.red_at_bottom
+
+        if save_corners_path is not None:
+            saved_path = save_corners(
+                init_result.roi_corners,
+                save_corners_path,
+                image_size=init_result.roi_size,
+            )
+            roi_w, roi_h = init_result.roi_size
+            print(
+                f"[AUTO-INIT] Đã lưu 4 góc bàn cờ ROI ({roi_w}x{roi_h}) tại: '{saved_path}'"
+            )
+
+        recorder = run_recording_pipeline(
+            locked_config,
+            detector=active_detector,
+            no_gui=no_gui,
+            max_frames=max_frames,
+            corners_override=init_result.roi_corners,
+            roi=init_result.roi,
+            roi_padding=init_result.roi_padding,
+            existing_cap=active_cap,
+            initial_frame=first_valid_frame,
+        )
+        return init_result, recorder
+    finally:
+        if owns_cap and active_cap is not None:
+            active_cap.release()
+
+
 def _run_headless_loop(
     *,
     is_image_folder: bool,
     image_list: list[Path],
-    cap: cv2.VideoCapture | None,
-    initial_frame,
+    cap: Any | None,
+    initial_frame: np.ndarray | None,
+    roi: tuple[int, int, int, int] | None,
+    roi_padding: tuple[int, int, int, int],
     detector: PieceDetector,
     recorder: MoveRecorder,
     H,
@@ -185,6 +315,7 @@ def _run_headless_loop(
             frame = cv2.imread(str(img_path))
             if frame is None:
                 continue
+            frame = apply_roi_transform(frame, roi, roi_padding)
             detections = detector.detect(frame)
             current_board = get_board_matrix(
                 detections,
@@ -207,8 +338,9 @@ def _run_headless_loop(
             pending_frame = None
         else:
             ret, frame = cap.read()
-            if not ret:
+            if not ret or frame is None:
                 break
+        frame = apply_roi_transform(frame, roi, roi_padding)
         detections = detector.detect(frame)
         current_board = get_board_matrix(
             detections,
@@ -225,8 +357,10 @@ def _run_gui_loop(
     *,
     is_image_folder: bool,
     image_list: list[Path],
-    cap: cv2.VideoCapture | None,
-    initial_frame,
+    cap: Any | None,
+    initial_frame: np.ndarray | None,
+    roi: tuple[int, int, int, int] | None,
+    roi_padding: tuple[int, int, int, int],
     detector: PieceDetector,
     recorder: MoveRecorder,
     corners: list[list[float]],
@@ -263,9 +397,10 @@ def _run_gui_loop(
                 pending_frame = None
             else:
                 ret, frame = cap.read()
-                if not ret:
+                if not ret or frame is None:
                     break
 
+        frame = apply_roi_transform(frame, roi, roi_padding)
         detections = detector.detect(frame)
         current_board = get_board_matrix(
             detections,

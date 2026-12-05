@@ -91,7 +91,8 @@ def select_four_corners(
     cv2.destroyWindow(window_name)
 
     if save_path is not None:
-        save_corners(points, save_path)
+        height, width = frame.shape[:2]
+        save_corners(points, save_path, image_size=(width, height))
 
     return points
 

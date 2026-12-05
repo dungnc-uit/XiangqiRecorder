@@ -44,71 +44,82 @@ def run_recording_pipeline(
     Returns:
         Đối tượng MoveRecorder chứa lịch sử nước đi và đường dẫn file biên bản đã ghi.
     """
-    corners = load_corners(config.corners_file)
-    active_detector = detector if detector is not None else create_detector(config)
-
-    anchor_x = config.board.anchor_x
-    anchor_y = config.board.anchor_y
-    orientation = config.board.orientation
-    max_dist = config.board.max_dist_threshold
-    H, src_pts = get_homography_matrix(corners, orientation)
-
     source_path = Path(config.source)
     is_image_folder = source_path.is_dir()
 
-    header_tag = "" if active_detector.name == "YOLO" else active_detector.name
-    window_title = (
-        "Xiangqi Auto Move Recorder"
-        if active_detector.name == "YOLO"
-        else f"Xiangqi Auto Move Recorder ({active_detector.name})"
-    )
-    show_conf = active_detector.name != "YOLO"
-    backend_hud_label = "" if active_detector.name == "YOLO" else active_detector.name
-
     image_list: list[Path] = []
     cap: cv2.VideoCapture | None = None
+    initial_frame = None
+    frame_size: tuple[int, int] | None = None
 
     if is_image_folder:
         image_list = list_images_in_dir(source_path)
         if not image_list:
             raise ValueError(f"Thư mục ảnh trống: '{source_path}'")
-        recorder = MoveRecorder(
-            log_path=config.log_file,
-            stable_required=1,
-            red_at_bottom=config.board.red_at_bottom,
-            fix_config=config.auto_fix,
-            header_tag=header_tag,
-        )
+        for img_path in image_list:
+            probe = cv2.imread(str(img_path))
+            if probe is not None:
+                frame_size = (probe.shape[1], probe.shape[0])
+                break
     else:
         cap = cv2.VideoCapture(config.source)
         if not cap.isOpened():
             raise RuntimeError(f"Không thể mở nguồn video/camera: '{config.source}'")
+        cap_w = int(cap.get(cv2.CAP_PROP_FRAME_WIDTH))
+        cap_h = int(cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
+        if cap_w > 0 and cap_h > 0:
+            frame_size = (cap_w, cap_h)
+        else:
+            ret, first_frame = cap.read()
+            if ret and first_frame is not None:
+                initial_frame = first_frame
+                frame_size = (first_frame.shape[1], first_frame.shape[0])
+
+    try:
+        corners = load_corners(config.corners_file, target_image_size=frame_size)
+        active_detector = detector if detector is not None else create_detector(config)
+
+        anchor_x = config.board.anchor_x
+        anchor_y = config.board.anchor_y
+        orientation = config.board.orientation
+        max_dist = config.board.max_dist_threshold
+        H, src_pts = get_homography_matrix(corners, orientation)
+
+        header_tag = "" if active_detector.name == "YOLO" else active_detector.name
+        window_title = (
+            "Xiangqi Auto Move Recorder"
+            if active_detector.name == "YOLO"
+            else f"Xiangqi Auto Move Recorder ({active_detector.name})"
+        )
+        show_conf = active_detector.name != "YOLO"
+        backend_hud_label = "" if active_detector.name == "YOLO" else active_detector.name
+
         recorder = MoveRecorder(
             log_path=config.log_file,
-            stable_required=config.board.stable_frames_required,
+            stable_required=1 if is_image_folder else config.board.stable_frames_required,
             red_at_bottom=config.board.red_at_bottom,
             fix_config=config.auto_fix,
             header_tag=header_tag,
         )
 
-    mode_desc = "HEADLESS (--no-gui)" if no_gui else "GUI"
-    print(
-        f"Đang chạy ghi log tự động [{active_detector.name} | {mode_desc}]. "
-        f"Biên bản lưu tại: {config.log_file}"
-    )
-    if not no_gui:
+        mode_desc = "HEADLESS (--no-gui)" if no_gui else "GUI"
         print(
-            "Phím tắt: 'n/p' = Ảnh sau/trước | '1/2/3/4' = Bật/tắt từng lỗi | "
-            "'a' = Bật/tắt tất cả | 'i/j/k/l' = Chỉnh neo | 'r' = Reset neo | "
-            "'o' = Xoay | 'f' = Đảo Đỏ/Đen | 's' = Đồng bộ | 'q' = Thoát"
+            f"Đang chạy ghi log tự động [{active_detector.name} | {mode_desc}]. "
+            f"Biên bản lưu tại: {config.log_file}"
         )
+        if not no_gui:
+            print(
+                "Phím tắt: 'n/p' = Ảnh sau/trước | '1/2/3/4' = Bật/tắt từng lỗi | "
+                "'a' = Bật/tắt tất cả | 'i/j/k/l' = Chỉnh neo | 'r' = Reset neo | "
+                "'o' = Xoay | 'f' = Đảo Đỏ/Đen | 's' = Đồng bộ | 'q' = Thoát"
+            )
 
-    try:
         if no_gui:
             _run_headless_loop(
                 is_image_folder=is_image_folder,
                 image_list=image_list,
                 cap=cap,
+                initial_frame=initial_frame,
                 detector=active_detector,
                 recorder=recorder,
                 H=H,
@@ -122,6 +133,7 @@ def run_recording_pipeline(
                 is_image_folder=is_image_folder,
                 image_list=image_list,
                 cap=cap,
+                initial_frame=initial_frame,
                 detector=active_detector,
                 recorder=recorder,
                 corners=corners,
@@ -155,6 +167,7 @@ def _run_headless_loop(
     is_image_folder: bool,
     image_list: list[Path],
     cap: cv2.VideoCapture | None,
+    initial_frame,
     detector: PieceDetector,
     recorder: MoveRecorder,
     H,
@@ -185,12 +198,17 @@ def _run_headless_loop(
         return
 
     assert cap is not None
+    pending_frame = initial_frame
     while True:
         if max_frames is not None and processed >= max_frames:
             break
-        ret, frame = cap.read()
-        if not ret:
-            break
+        if pending_frame is not None:
+            frame = pending_frame
+            pending_frame = None
+        else:
+            ret, frame = cap.read()
+            if not ret:
+                break
         detections = detector.detect(frame)
         current_board = get_board_matrix(
             detections,
@@ -208,6 +226,7 @@ def _run_gui_loop(
     is_image_folder: bool,
     image_list: list[Path],
     cap: cv2.VideoCapture | None,
+    initial_frame,
     detector: PieceDetector,
     recorder: MoveRecorder,
     corners: list[list[float]],
@@ -226,6 +245,7 @@ def _run_gui_loop(
 ) -> None:
     img_idx = 0
     processed = 0
+    pending_frame = initial_frame
 
     while True:
         if max_frames is not None and processed >= max_frames:
@@ -238,9 +258,13 @@ def _run_gui_loop(
                 continue
         else:
             assert cap is not None
-            ret, frame = cap.read()
-            if not ret:
-                break
+            if pending_frame is not None:
+                frame = pending_frame
+                pending_frame = None
+            else:
+                ret, frame = cap.read()
+                if not ret:
+                    break
 
         detections = detector.detect(frame)
         current_board = get_board_matrix(

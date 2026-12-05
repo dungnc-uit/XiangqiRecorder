@@ -255,12 +255,12 @@ def test_runner_headless_mode_no_gui_image_folder(
 
     img_dir = tmp_path / "frames"
     img_dir.mkdir()
-    blank = np.zeros((100, 100, 3), dtype=np.uint8)
+    blank = np.zeros((900, 800, 3), dtype=np.uint8)
     for i in range(3):
         cv2.imwrite(str(img_dir / f"frame_{i:02d}.jpg"), blank)
 
     corners_path = tmp_path / "corners.json"
-    save_corners(identity_corners, corners_path)
+    save_corners(identity_corners, corners_path, image_size=(800, 900))
     log_path = tmp_path / "out" / "headless_log.txt"
 
     b0 = initial_board_red_bottom

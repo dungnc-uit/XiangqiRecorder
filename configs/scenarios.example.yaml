@@ -1,0 +1,46 @@
+# File mẫu khai báo danh sách kịch bản kiểm thử tự động (Sao chép sang configs/scenarios.yaml để sử dụng)
+#
+# Các trường chính của mỗi kịch bản:
+#   name          : Tên định danh kịch bản (duy nhất, ngắn gọn)
+#   backend       : Bộ nhận diện quân cờ (yolo | ric-cnn-hough | ric-cnn-ellipse)
+#   source        : Đường dẫn thư mục ảnh tĩnh, file video hoặc URL IP Camera
+#   corners       : Đường dẫn file JSON 4 góc bàn cờ (khuyến nghị lưu kèm image_size bằng xiangqi-calibrate)
+#   baseline_uci  : Chuỗi nước đi UCI chuẩn (phân cách bằng dấu cách) để đối chiếu độ chính xác
+#   orientation   : Hướng xoay camera ("0" | "90_cw" | "90_ccw")
+#   red_at_bottom : true nếu phe Đỏ ở cạnh dưới bàn cờ, false nếu phe Đỏ ở cạnh trên
+#
+# Các trường tùy chọn có thể bổ sung khi cần:
+#   log           : Đường dẫn file biên bản .txt đầu ra (mặc định: outputs/logs/<name>.txt)
+#   model         : Ghi đè đường dẫn trọng số mô hình (.pt hoặc .pth)
+#   anchor_x      : Tọa độ neo ngang trong bbox (mặc định: 0.50)
+#   anchor_y      : Tọa độ neo dọc trong bbox (mặc định: 0.50)
+#   black_first   : true nếu bên Đen đi trước trong ván đấu mẫu (mặc định: false)
+
+scenarios:
+  - name: "demo_yolo_90cw_static"
+    backend: "yolo"
+    source: "data/experiments/dataset_van_co_90_60_cropted"
+    corners: "configs/corners/board_corners_90_60_cropted.json"
+    baseline_uci: "h2e2 h9g7 h0g2 i9h9 i0h0 b9c7 c3c4 g6g5"
+    orientation: "90_cw"
+    red_at_bottom: false
+    # log: "outputs/logs/demo_yolo_90cw_static.txt"
+    # anchor_x: 0.50
+    # anchor_y: 0.50
+    # black_first: false
+
+  - name: "demo_ric_cnn_ellipse_90cw"
+    backend: "ric-cnn-ellipse"
+    source: "data/experiments/dataset_van_co_90_60_cropted"
+    corners: "configs/corners/board_corners_90_60_cropted.json"
+    baseline_uci: "h2e2 h9g7 h0g2 i9h9 i0h0 b9c7 c3c4 g6g5"
+    orientation: "90_cw"
+    red_at_bottom: false
+
+  - name: "demo_ric_cnn_hough_topdown"
+    backend: "ric-cnn-hough"
+    source: "data/experiments/dataset_van_co_90_90"
+    corners: "configs/corners/board_corners_90_90.json"
+    baseline_uci: "h2e2 h9g7 h0g2 i9h9 i0h0 b9c7 c3c4 g6g5"
+    orientation: "0"
+    red_at_bottom: true

@@ -101,6 +101,7 @@ def run_calibration(
 
     corners_path = Path(corners_file)
     corners: list[list[float]] | None = None
+    frame_h, frame_w = first_frame.shape[:2]
     if not reselect and corners_path.exists():
         ans = (
             input(f"Tìm thấy tọa độ 4 góc đã lưu trong '{corners_path}'. Dùng lại? (y/n): ")
@@ -108,7 +109,7 @@ def run_calibration(
             .lower()
         )
         if ans == "y":
-            corners = load_corners(corners_path)
+            corners = load_corners(corners_path, target_image_size=(frame_w, frame_h))
 
     if corners is None:
         selected = select_four_corners(first_frame, save_path=corners_path)

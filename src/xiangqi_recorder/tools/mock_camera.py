@@ -1,194 +1,21 @@
-import cv2
-import time
+"""Máy chủ Flask giả lập IP Camera (MJPEG + Crop trực quan) dùng app factory create_app."""
+
+from __future__ import annotations
+
+import argparse
 import threading
+import time
+from collections.abc import Iterator, Sequence
+from pathlib import Path
+from typing import Any
+
+import cv2
+import numpy as np
 from flask import Flask, Response, jsonify, request
 
-app = Flask(__name__)
+DEFAULT_VIDEO_PATH = "data/raw_videos/90_60.mkv"
 
-# --- CẤU HÌNH ---
-VIDEO_PATH = "raw_videos/90_60.mkv"
-HOST = "0.0.0.0"
-PORT = 5000
-
-
-class VirtualIPCamera:
-    def __init__(self, video_path):
-        self.video_path = video_path
-        self.cap = cv2.VideoCapture(video_path)
-        if not self.cap.isOpened():
-            raise ValueError(f"Không thể mở video: {video_path}")
-
-        self.fps = self.cap.get(cv2.CAP_PROP_FPS)
-        if not self.fps or self.fps <= 0 or self.fps > 120:
-            self.fps = 30.0
-        self.frame_interval = 1.0 / self.fps
-
-        self.lock = threading.Lock()
-        self.state = "WAITING"  # WAITING | PLAYING | PAUSED | FINISHED
-
-        # Đọc sẵn khung hình đầu tiên
-        ret, frame = self.cap.read()
-        if not ret:
-            raise ValueError("Video rỗng, không đọc được khung hình đầu tiên.")
-
-        self.orig_h, self.orig_w = frame.shape[:2]
-        self.raw_frame = frame
-        # Mặc định không crop (toàn màn hình)
-        self.crop = {"x": 0, "y": 0, "w": self.orig_w, "h": self.orig_h}
-
-        self.raw_jpeg = self._encode_jpeg(frame)
-        self.cropped_jpeg = self.raw_jpeg
-
-        self.running = True
-        self.thread = threading.Thread(target=self._update_loop, daemon=True)
-        self.thread.start()
-
-    def _encode_jpeg(self, frame):
-        ret, buffer = cv2.imencode('.jpg', frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
-        return buffer.tobytes() if ret else None
-
-    def _apply_crop_and_encode(self, frame):
-        x = self.crop["x"]
-        y = self.crop["y"]
-        w = self.crop["w"]
-        h = self.crop["h"]
-        cropped = frame[y:y + h, x:x + w]
-        return self._encode_jpeg(cropped)
-
-    def _update_loop(self):
-        while self.running:
-            start_time = time.time()
-
-            with self.lock:
-                current_state = self.state
-
-            if current_state == "PLAYING":
-                ret, frame = self.cap.read()
-                if ret:
-                    raw_jpg = self._encode_jpeg(frame)
-                    with self.lock:
-                        self.raw_frame = frame
-                        self.raw_jpeg = raw_jpg
-                        self.cropped_jpeg = self._apply_crop_and_encode(frame)
-                else:
-                    with self.lock:
-                        self.state = "FINISHED"
-                    print(">>> Đã phát hết video. Camera giữ nguyên khung hình cuối.")
-
-            elapsed = time.time() - start_time
-            sleep_time = max(0.0, self.frame_interval - elapsed)
-            time.sleep(sleep_time)
-
-    def get_cropped_frame(self):
-        with self.lock:
-            return self.cropped_jpeg
-
-    def get_raw_frame(self):
-        with self.lock:
-            return self.raw_jpeg
-
-    def set_crop(self, x, y, w, h):
-        with self.lock:
-            # Giới hạn tọa độ hợp lệ trong kích thước video gốc
-            x = max(0, min(int(x), self.orig_w - 10))
-            y = max(0, min(int(y), self.orig_h - 10))
-            w = max(10, min(int(w), self.orig_w - x))
-            h = max(10, min(int(h), self.orig_h - y))
-
-            self.crop = {"x": x, "y": y, "w": w, "h": h}
-            # Cập nhật ngay lập tức kể cả khi đang WAITING/PAUSED
-            self.cropped_jpeg = self._apply_crop_and_encode(self.raw_frame)
-            return self.crop
-
-    def reset_crop(self):
-        return self.set_crop(0, 0, self.orig_w, self.orig_h)
-
-    def play(self):
-        with self.lock:
-            if self.state in ("WAITING", "PAUSED"):
-                self.state = "PLAYING"
-        return self.state
-
-    def pause(self):
-        with self.lock:
-            if self.state == "PLAYING":
-                self.state = "PAUSED"
-        return self.state
-
-    def reset(self):
-        with self.lock:
-            self.state = "WAITING"
-            self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
-            ret, frame = self.cap.read()
-            if ret:
-                self.raw_frame = frame
-                self.raw_jpeg = self._encode_jpeg(frame)
-                self.cropped_jpeg = self._apply_crop_and_encode(frame)
-        return self.state
-
-
-camera = VirtualIPCamera(VIDEO_PATH)
-
-
-def generate_mjpeg(use_raw=False):
-    while True:
-        frame_bytes = camera.get_raw_frame() if use_raw else camera.get_cropped_frame()
-        if frame_bytes is not None:
-            yield (
-                b'--frame\r\n'
-                b'Content-Type: image/jpeg\r\n\r\n' + frame_bytes + b'\r\n'
-            )
-        time.sleep(camera.frame_interval)
-
-
-@app.route('/video_feed')
-def video_feed():
-    """URL Camera IP chính thức (đã áp dụng vùng Crop)."""
-    return Response(generate_mjpeg(use_raw=False), mimetype='multipart/x-mixed-replace; boundary=frame')
-
-
-@app.route('/raw_feed')
-def raw_feed():
-    """Luồng gốc dùng để hiển thị chọn vùng Crop trên web."""
-    return Response(generate_mjpeg(use_raw=True), mimetype='multipart/x-mixed-replace; boundary=frame')
-
-
-@app.route('/api/info')
-def api_info():
-    return jsonify({
-        "orig_w": camera.orig_w,
-        "orig_h": camera.orig_h,
-        "state": camera.state,
-        "crop": camera.crop
-    })
-
-
-@app.route('/api/crop', methods=['POST'])
-def api_crop():
-    data = request.get_json()
-    if data.get("reset"):
-        crop = camera.reset_crop()
-    else:
-        crop = camera.set_crop(data["x"], data["y"], data["w"], data["h"])
-    return jsonify({"crop": crop})
-
-
-@app.route('/control/<action>', methods=['POST'])
-def control(action):
-    if action == 'play':
-        state = camera.play()
-    elif action == 'pause':
-        state = camera.pause()
-    elif action == 'reset':
-        state = camera.reset()
-    else:
-        return jsonify({"error": "Invalid action"}), 400
-    return jsonify({"state": state})
-
-
-@app.route('/')
-def index():
-    return """
+CONTROL_PANEL_HTML = """
     <!DOCTYPE html>
     <html lang="vi">
     <head>
@@ -328,7 +155,6 @@ def index():
                 drawBox();
             }
 
-            // Kéo chuột chọn vùng
             wrapper.addEventListener('mousedown', (e) => {
                 const rect = rawImg.getBoundingClientRect();
                 const { sx, sy } = getScale();
@@ -367,7 +193,7 @@ def index():
             window.addEventListener('mouseup', () => {
                 if (isDragging) {
                     isDragging = false;
-                    applyCrop(); // Tự động áp dụng ngay khi thả chuột
+                    applyCrop();
                 }
             });
 
@@ -405,10 +231,246 @@ def index():
         </script>
     </body>
     </html>
-    """
+"""
 
 
-if __name__ == '__main__':
-    print(f"Bảng điều khiển: http://127.0.0.1:{PORT}/")
-    print(f"URL Camera IP:   http://127.0.0.1:{PORT}/video_feed")
-    app.run(host=HOST, port=PORT, threaded=True)
+class VirtualIPCamera:
+    """Bộ phát video giả lập luồng IP Camera hỗ trợ Play/Pause/Reset và Crop trực tiếp."""
+
+    def __init__(
+        self,
+        video_path: str | Path,
+        *,
+        start_thread: bool = True,
+    ) -> None:
+        self.video_path = str(video_path)
+        self.cap = cv2.VideoCapture(self.video_path)
+        if not self.cap.isOpened():
+            raise ValueError(f"Không thể mở video: {self.video_path}")
+
+        self.fps = float(self.cap.get(cv2.CAP_PROP_FPS))
+        if not self.fps or self.fps <= 0 or self.fps > 120:
+            self.fps = 30.0
+        self.frame_interval = 1.0 / self.fps
+
+        self.lock = threading.Lock()
+        self.state = "WAITING"  # WAITING | PLAYING | PAUSED | FINISHED
+
+        ret, frame = self.cap.read()
+        if not ret:
+            self.cap.release()
+            raise ValueError("Video rỗng, không đọc được khung hình đầu tiên.")
+
+        self.orig_h, self.orig_w = frame.shape[:2]
+        self.raw_frame = frame
+        self.crop = {"x": 0, "y": 0, "w": self.orig_w, "h": self.orig_h}
+
+        self.raw_jpeg = self._encode_jpeg(frame)
+        self.cropped_jpeg = self.raw_jpeg
+
+        self.running = start_thread
+        self.thread: threading.Thread | None = None
+        if start_thread:
+            self.thread = threading.Thread(target=self._update_loop, daemon=True)
+            self.thread.start()
+
+    def _encode_jpeg(self, frame: np.ndarray) -> bytes | None:
+        ret, buffer = cv2.imencode(".jpg", frame, [int(cv2.IMWRITE_JPEG_QUALITY), 90])
+        return buffer.tobytes() if ret else None
+
+    def _apply_crop_and_encode(self, frame: np.ndarray) -> bytes | None:
+        x = self.crop["x"]
+        y = self.crop["y"]
+        w = self.crop["w"]
+        h = self.crop["h"]
+        cropped = frame[y : y + h, x : x + w]
+        return self._encode_jpeg(cropped)
+
+    def _update_loop(self) -> None:
+        while self.running:
+            start_time = time.time()
+
+            with self.lock:
+                current_state = self.state
+
+            if current_state == "PLAYING":
+                ret, frame = self.cap.read()
+                if ret:
+                    raw_jpg = self._encode_jpeg(frame)
+                    with self.lock:
+                        self.raw_frame = frame
+                        self.raw_jpeg = raw_jpg
+                        self.cropped_jpeg = self._apply_crop_and_encode(frame)
+                else:
+                    with self.lock:
+                        self.state = "FINISHED"
+                    print(">>> Đã phát hết video. Camera giữ nguyên khung hình cuối.")
+
+            elapsed = time.time() - start_time
+            sleep_time = max(0.0, self.frame_interval - elapsed)
+            time.sleep(sleep_time)
+
+    def stop(self) -> None:
+        self.running = False
+        if self.thread is not None and self.thread.is_alive():
+            self.thread.join(timeout=1.0)
+        self.cap.release()
+
+    def get_cropped_frame(self) -> bytes | None:
+        with self.lock:
+            return self.cropped_jpeg
+
+    def get_raw_frame(self) -> bytes | None:
+        with self.lock:
+            return self.raw_jpeg
+
+    def set_crop(self, x: int, y: int, w: int, h: int) -> dict[str, int]:
+        with self.lock:
+            x = max(0, min(int(x), self.orig_w - 10))
+            y = max(0, min(int(y), self.orig_h - 10))
+            w = max(10, min(int(w), self.orig_w - x))
+            h = max(10, min(int(h), self.orig_h - y))
+
+            self.crop = {"x": x, "y": y, "w": w, "h": h}
+            self.cropped_jpeg = self._apply_crop_and_encode(self.raw_frame)
+            return dict(self.crop)
+
+    def reset_crop(self) -> dict[str, int]:
+        return self.set_crop(0, 0, self.orig_w, self.orig_h)
+
+    def play(self) -> str:
+        with self.lock:
+            if self.state in ("WAITING", "PAUSED"):
+                self.state = "PLAYING"
+            return self.state
+
+    def pause(self) -> str:
+        with self.lock:
+            if self.state == "PLAYING":
+                self.state = "PAUSED"
+            return self.state
+
+    def reset(self) -> str:
+        with self.lock:
+            self.state = "WAITING"
+            self.cap.set(cv2.CAP_PROP_POS_FRAMES, 0)
+            ret, frame = self.cap.read()
+            if ret:
+                self.raw_frame = frame
+                self.raw_jpeg = self._encode_jpeg(frame)
+                self.cropped_jpeg = self._apply_crop_and_encode(frame)
+            return self.state
+
+
+def create_app(
+    video_path: str | Path | None = None,
+    *,
+    camera: Any | None = None,
+) -> Flask:
+    """App factory tạo ứng dụng Flask cho Virtual IP Camera (an toàn khi import/test)."""
+    app = Flask(__name__)
+
+    if camera is None:
+        if video_path is None:
+            raise ValueError("Cần truyền 'video_path' hoặc đối tượng 'camera'.")
+        camera = VirtualIPCamera(video_path)
+
+    app.config["CAMERA"] = camera
+
+    def generate_mjpeg(use_raw: bool = False) -> Iterator[bytes]:
+        while True:
+            frame_bytes = (
+                camera.get_raw_frame() if use_raw else camera.get_cropped_frame()
+            )
+            if frame_bytes is not None:
+                yield (
+                    b"--frame\r\n"
+                    b"Content-Type: image/jpeg\r\n\r\n" + frame_bytes + b"\r\n"
+                )
+            time.sleep(camera.frame_interval)
+
+    @app.route("/video_feed")
+    def video_feed() -> Response:
+        return Response(
+            generate_mjpeg(use_raw=False),
+            mimetype="multipart/x-mixed-replace; boundary=frame",
+        )
+
+    @app.route("/raw_feed")
+    def raw_feed() -> Response:
+        return Response(
+            generate_mjpeg(use_raw=True),
+            mimetype="multipart/x-mixed-replace; boundary=frame",
+        )
+
+    @app.route("/api/info")
+    def api_info() -> Response:
+        return jsonify(
+            {
+                "orig_w": camera.orig_w,
+                "orig_h": camera.orig_h,
+                "state": camera.state,
+                "crop": camera.crop,
+            }
+        )
+
+    @app.route("/api/crop", methods=["POST"])
+    def api_crop() -> Response:
+        data = request.get_json() or {}
+        if data.get("reset"):
+            crop = camera.reset_crop()
+        else:
+            crop = camera.set_crop(data["x"], data["y"], data["w"], data["h"])
+        return jsonify({"crop": crop})
+
+    @app.route("/control/<action>", methods=["POST"])
+    def control(action: str):
+        if action == "play":
+            state = camera.play()
+        elif action == "pause":
+            state = camera.pause()
+        elif action == "reset":
+            state = camera.reset()
+        else:
+            return jsonify({"error": "Invalid action"}), 400
+        return jsonify({"state": state})
+
+    @app.route("/")
+    def index() -> str:
+        return CONTROL_PANEL_HTML
+
+    return app
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="xiangqi-mock-cam",
+        description="Khởi chạy máy chủ giả lập IP Camera MJPEG từ file video.",
+    )
+    parser.add_argument(
+        "--video",
+        type=str,
+        default=DEFAULT_VIDEO_PATH,
+        help=f"Đường dẫn file video phát giả lập (mặc định: {DEFAULT_VIDEO_PATH}).",
+    )
+    parser.add_argument("--host", type=str, default="0.0.0.0")
+    parser.add_argument("--port", type=int, default=5000)
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    app = create_app(video_path=args.video)
+    print(f"Bảng điều khiển: http://127.0.0.1:{args.port}/")
+    print(f"URL Camera IP:   http://127.0.0.1:{args.port}/video_feed")
+    try:
+        app.run(host=args.host, port=args.port, threaded=True)
+    finally:
+        cam = app.config.get("CAMERA")
+        if hasattr(cam, "stop"):
+            cam.stop()
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

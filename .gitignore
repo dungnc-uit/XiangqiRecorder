@@ -1,0 +1,36 @@
+# Virtual environments
+.venv/
+venv/
+env/
+
+# Python caches & build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+build/
+dist/
+.pytest_cache/
+.coverage
+htmlcov/
+.ruff_cache/
+
+# IDE
+.vscode/
+*.swp
+*.swo
+
+# Project datasets, model weights & runtime outputs
+data/*
+!data/.gitkeep
+outputs/*
+!outputs/.gitkeep
+models/**/*.pt
+models/**/*.pth
+models/**/*.onnx
+
+# Legacy root artifacts
+/*.pt
+/*.pth
+/bien_ban_*.txt

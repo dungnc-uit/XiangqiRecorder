@@ -1,0 +1,16 @@
+Black-Cannon
+Black-Chariot
+Black-Elephant
+Black-General
+Black-Guard
+Black-Horse
+Black-Soldier
+None
+Red-Cannon
+Red-Chariot
+Red-Elephant
+Red-General
+Red-Guard
+Red-Horse
+Red-Soldier
+intersection

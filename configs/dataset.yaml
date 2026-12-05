@@ -1,0 +1,21 @@
+path: ../data  # Thư mục dữ liệu tương đối từ configs/
+train: experiments/dataset_0_45_adjusted
+val: experiments/dataset_0_45_adjusted  # Tạm dùng chung để thử nghiệm; thực tế nên tách 20% sang thư mục val
+
+names:
+  0: Black-Cannon
+  1: Black-Chariot
+  2: Black-Elephant
+  3: Black-General
+  4: Black-Guard
+  5: Black-Horse
+  6: Black-Soldier
+  7: None
+  8: Red-Cannon
+  9: Red-Chariot
+  10: Red-Elephant
+  11: Red-General
+  12: Red-Guard
+  13: Red-Horse
+  14: Red-Soldier
+  15: intersection

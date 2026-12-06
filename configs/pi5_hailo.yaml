@@ -1,0 +1,49 @@
+# Cấu hình mẫu cho Raspberry Pi 5 + Hailo-8L
+# Dùng nhanh:
+#   - YOLO Hailo-8L:   xiangqi-auto-record --config configs/pi5_hailo.yaml --source <RTSP/HTTP_URL>
+#   - RIC-CNN ONNX:    xiangqi-record --config configs/pi5_hailo.yaml --backend ric-cnn-onnx-hough --source <SOURCE>
+backend: yolo_hailo  # yolo_hailo | ric_cnn_onnx_hough | ric_cnn_onnx_ellipse
+source: "http://127.0.0.1:5000/video_feed"
+corners_file: "configs/corners/board_corners_90_60_cropted.json"
+log_file: "outputs/logs/bien_ban.txt"
+
+board:
+  orientation: "90_cw"  # "0" | "90_cw" | "90_ccw"
+  red_at_bottom: false
+  anchor_x: 0.50
+  anchor_y: 0.50
+  max_dist_threshold: 50.0
+  stable_frames_required: 12
+
+auto_fix:
+  fix_init_board: true
+  fix_missing_pieces: true
+  fix_wrong_label_move: true
+  fix_multi_move_recovery: true
+
+yolo:
+  model_path: "models/yolo/yolo11m_chess_v1.3.hef"
+  imgsz: 640
+  conf_threshold: 0.5
+  iou_threshold: 0.45
+  classes_path: "configs/classes.txt"
+
+ric_cnn:
+  model_path: "models/ric_cnn/ric_cnn_int8.onnx"
+  conf_threshold: 0.5
+  crop_box_size: 56
+  onnx_threads: 4
+  hough:
+    dp: 1
+    min_dist: 30
+    param1: 100
+    param2: 20
+    min_radius: 18
+    max_radius: 26
+  ellipse:
+    min_axis: 22
+    max_axis: 72
+    max_aspect_ratio: 1.8
+    min_dist: 32
+    canny_low: 25
+    canny_high: 100

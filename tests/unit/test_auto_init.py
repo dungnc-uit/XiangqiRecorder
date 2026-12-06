@@ -734,6 +734,8 @@ def test_cli_auto_init_parser_and_auto_record_alias(
     assert "--window-size" in help_text
     assert "--overlap" in help_text
     assert "--roi-mode" in help_text
+    assert "--motion-gate" in help_text
+    assert "--no-motion-gate" in help_text
     assert "--max-init-attempts" in help_text
     assert "--init-timeout" in help_text
     assert "--retry-interval" in help_text
@@ -747,12 +749,14 @@ def test_cli_auto_init_parser_and_auto_record_alias(
         no_gui: bool = False,
         max_frames: int | None = None,
         save_corners_path: str | Path | None = None,
+        **kwargs: Any,
     ):
         captured["config"] = config
         captured["auto_cfg"] = auto_init_config
         captured["no_gui"] = no_gui
         captured["max_frames"] = max_frames
         captured["save_corners_path"] = save_corners_path
+        captured.update(kwargs)
         return None, None
 
     monkeypatch.setattr(cli, "run_auto_recording_pipeline", _fake_auto_pipeline)

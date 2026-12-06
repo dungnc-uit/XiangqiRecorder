@@ -107,6 +107,7 @@ def draw_hud(
     orientation: str,
     backend_label: str = "",
     show_conf: bool = False,
+    bottom_margin: int = 0,
 ) -> np.ndarray:
     """Vẽ khung bàn cờ, bounding box quân cờ, thanh trạng thái và 5 nước đi gần nhất."""
     vis = frame.copy()
@@ -159,7 +160,7 @@ def draw_hud(
     )
 
     recent_moves = recorder.moves_history[-5:]
-    y_offset = vis.shape[0] - 15 - (len(recent_moves) * 24)
+    y_offset = vis.shape[0] - 15 - bottom_margin - (len(recent_moves) * 24)
     for i, m in enumerate(recent_moves):
         idx = len(recorder.moves_history) - len(recent_moves) + i + 1
         txt = f"#{idx}: [{m['side']}] {m['notation']}"
@@ -173,6 +174,113 @@ def draw_hud(
             2,
         )
 
+    return vis
+
+
+def draw_motion_gate_overlay(
+    frame: np.ndarray,
+    src_pts: np.ndarray,
+    detections: Sequence[DetectionTuple],
+    recorder: MoveRecorder,
+    *,
+    anchor_x: float,
+    anchor_y: float,
+    orientation: str,
+    decision: Any,
+    static_duration_sec: float,
+    ui_fps: float,
+    detect_calls: int,
+    last_detect_ms: float,
+    dropped_frames: int,
+    backend_label: str = "",
+    show_conf: bool = False,
+    show_mask_preview: bool = True,
+    max_display_size: int = 920,
+) -> np.ndarray:
+    """Vẽ HUD chuẩn kèm thanh trạng thái BoardMotionGate, FPS thực tế và mask nội bàn cờ."""
+    bar_h = 32
+    vis = draw_hud(
+        frame,
+        src_pts,
+        detections,
+        recorder,
+        anchor_x,
+        anchor_y,
+        orientation,
+        backend_label=backend_label,
+        show_conf=show_conf,
+        bottom_margin=bar_h + 2,
+    )
+    h, w = vis.shape[:2]
+
+    # Cửa sổ nhỏ (PiP) hiển thị đúng vùng bên trong bàn cờ mà BoardMotionGate giám sát
+    if show_mask_preview and decision.board_thumb is not None:
+        thumb = decision.board_thumb
+        th, tw = thumb.shape[:2]
+        max_pip_w = max(90, int(w * 0.22))
+        if tw > max_pip_w:
+            scale = max_pip_w / float(tw)
+            thumb = cv2.resize(thumb, (max_pip_w, max(1, int(round(th * scale)))))
+            th, tw = thumb.shape[:2]
+
+        margin = 10
+        y2 = h - bar_h - margin
+        y1 = y2 - th
+        x2 = w - margin
+        x1 = x2 - tw
+        if y1 > 60 and x1 > 10:
+            vis[y1:y2, x1:x2] = thumb
+            border_color = (0, 0, 255) if decision.state == "MOVING" else (0, 255, 160)
+            cv2.rectangle(vis, (x1, y1), (x2, y2), border_color, 2)
+            cv2.putText(
+                vis,
+                "Vung giam sat tinh (m)",
+                (x1, max(72, y1 - 6)),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                0.42,
+                border_color,
+                1,
+            )
+
+    state_colors = {
+        "MOVING": (0, 60, 255),
+        "SETTLING": (0, 200, 255),
+        "DETECT": (255, 220, 0),
+        "INIT": (255, 220, 0),
+        "IDLE": (0, 220, 100),
+    }
+    state_labels = {
+        "MOVING": "DANG DI QUAN",
+        "SETTLING": f"ON DINH {decision.stable_elapsed:.2f}/{static_duration_sec:.2f}s",
+        "DETECT": f"CHAY AI ({last_detect_ms:.0f}ms)",
+        "INIT": "KHOI TAO AI",
+        "IDLE": "TINH (Bo qua AI)",
+    }
+    color = state_colors.get(decision.state, (200, 200, 200))
+    label = state_labels.get(decision.state, decision.state)
+
+    cv2.rectangle(vis, (0, h - bar_h), (w, h), (22, 22, 22), -1)
+    status_text = (
+        f"[{label}] | diff:{decision.diff_prev_pct:.2f}% | "
+        f"UI:{ui_fps:.1f}fps | AI:{detect_calls} | Drop:{dropped_frames} | "
+        f"'d':Quet ngay 'm':Mask"
+    )
+    cv2.putText(
+        vis,
+        status_text,
+        (10, h - 10),
+        cv2.FONT_HERSHEY_SIMPLEX,
+        0.44,
+        color,
+        1,
+    )
+
+    if max(w, h) > max_display_size:
+        scale = max_display_size / float(max(w, h))
+        vis = cv2.resize(
+            vis,
+            (max(1, int(round(w * scale))), max(1, int(round(h * scale)))),
+        )
     return vis
 
 

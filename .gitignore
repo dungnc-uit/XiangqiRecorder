@@ -34,3 +34,4 @@ models/**/*.onnx
 /*.pt
 /*.pth
 /bien_ban_*.txt
+/reference/

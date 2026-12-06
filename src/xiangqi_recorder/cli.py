@@ -13,6 +13,7 @@ from xiangqi_recorder.pipeline.runner import (
     run_auto_recording_pipeline,
     run_recording_pipeline,
 )
+from xiangqi_recorder.pipeline.stream import MotionGateConfig
 from xiangqi_recorder.recognition import normalize_backend_name
 
 DEFAULT_CONFIG_PATH = Path("configs/default.yaml")
@@ -190,6 +191,79 @@ def build_record_parser(prog: str = "xiangqi-record") -> argparse.ArgumentParser
         default=None,
         help="Lưu tọa độ 4 góc ROI vừa canh chỉnh tự động ra file JSON (kèm image_size).",
     )
+
+    live_group = parser.add_argument_group(
+        "Live Stream & Motion Gate",
+        "Tách luồng đọc frame mới nhất và chỉ gọi AI khi bên trong bàn cờ vừa đứng yên "
+        "(mặc định tự bật cho luồng IP Camera/webcam, có thể bật/tắt để đối chiếu song song).",
+    )
+    gate_toggle = live_group.add_mutually_exclusive_group()
+    gate_toggle.add_argument(
+        "--motion-gate",
+        action="store_true",
+        default=None,
+        help="Ép bật BoardMotionGate (chỉ giám sát tĩnh bên trong bàn cờ để kích hoạt AI).",
+    )
+    gate_toggle.add_argument(
+        "--no-motion-gate",
+        action="store_true",
+        default=None,
+        help="Tắt BoardMotionGate, chạy chế độ cũ nhận diện liên tục mọi khung hình (để đối chiếu).",
+    )
+    grabber_toggle = live_group.add_mutually_exclusive_group()
+    grabber_toggle.add_argument(
+        "--use-grabber",
+        action="store_true",
+        default=None,
+        help="Ép bật luồng nền LatestFrameGrabber xả buffer (mặc định tự bật cho RTSP/HTTP/webcam).",
+    )
+    grabber_toggle.add_argument(
+        "--no-grabber",
+        action="store_true",
+        default=None,
+        help="Tắt luồng nền LatestFrameGrabber (đọc tuần tự từng khung hình).",
+    )
+    live_group.add_argument(
+        "--static-duration",
+        type=float,
+        default=0.50,
+        help="Thời gian bên trong bàn cờ cần đứng yên (giây) trước khi gọi AI (mặc định: 0.50).",
+    )
+    live_group.add_argument(
+        "--motion-threshold",
+        type=float,
+        default=0.40,
+        help="Ngưỡng %% diện tích bên trong bàn cờ thay đổi để coi là đang di chuyển (mặc định: 0.40).",
+    )
+    live_group.add_argument(
+        "--change-threshold",
+        type=float,
+        default=0.25,
+        help="Ngưỡng %% khác biệt tối thiểu so với thế cờ trước để kích hoạt AI (mặc định: 0.25).",
+    )
+    live_group.add_argument(
+        "--confirm-detections",
+        type=int,
+        default=2,
+        help="Số lần suy luận AI khớp nhau để chốt nước đi khi bật MotionGate (mặc định: 2).",
+    )
+    live_group.add_argument(
+        "--heartbeat",
+        type=float,
+        default=3.0,
+        help="Chu kỳ quét AI an toàn (giây) khi bàn cờ yên tĩnh lâu; đặt 0 để tắt (mặc định: 3.0).",
+    )
+    live_group.add_argument(
+        "--board-margin-cells",
+        type=float,
+        default=0.55,
+        help="Độ rộng lề (theo đơn vị ô cờ) quanh 4 cạnh bàn cờ cho mask tĩnh (mặc định: 0.55).",
+    )
+    live_group.add_argument(
+        "--hide-mask-preview",
+        action="store_true",
+        help="Ẩn ô xem trước vùng giám sát tĩnh bên trong bàn cờ ở góc dưới-phải trong GUI.",
+    )
     return parser
 
 
@@ -255,6 +329,35 @@ def resolve_auto_init_config(args: argparse.Namespace) -> AutoInitConfig:
     )
 
 
+def resolve_motion_gate_config(args: argparse.Namespace) -> MotionGateConfig:
+    """Tạo MotionGateConfig từ các tham số dòng lệnh."""
+    return MotionGateConfig(
+        margin_cells=args.board_margin_cells,
+        motion_area_percent=args.motion_threshold,
+        change_vs_eval_percent=args.change_threshold,
+        static_duration_sec=args.static_duration,
+        confirm_detections=args.confirm_detections,
+        heartbeat_interval_sec=args.heartbeat,
+    )
+
+
+def resolve_live_flags(args: argparse.Namespace) -> tuple[bool | None, bool | None]:
+    """Giải mã cặp cờ bật/tắt --motion-gate/--no-motion-gate và --use-grabber/--no-grabber."""
+    motion_gate: bool | None = None
+    if args.motion_gate:
+        motion_gate = True
+    elif args.no_motion_gate:
+        motion_gate = False
+
+    use_grabber: bool | None = None
+    if args.use_grabber:
+        use_grabber = True
+    elif args.no_grabber:
+        use_grabber = False
+
+    return motion_gate, use_grabber
+
+
 def record_cmd(
     argv: Sequence[str] | None = None,
     *,
@@ -265,6 +368,8 @@ def record_cmd(
     parser = build_record_parser(prog=prog)
     args = parser.parse_args(argv)
     config = resolve_record_config(args)
+    gate_cfg = resolve_motion_gate_config(args)
+    motion_gate, use_grabber = resolve_live_flags(args)
 
     if force_auto_init or args.auto_init:
         auto_cfg = resolve_auto_init_config(args)
@@ -275,6 +380,10 @@ def record_cmd(
                 no_gui=args.no_gui,
                 max_frames=args.max_frames,
                 save_corners_path=args.save_corners,
+                motion_gate=motion_gate,
+                motion_gate_config=gate_cfg,
+                use_grabber=use_grabber,
+                show_mask_preview=not args.hide_mask_preview,
             )
         except KeyboardInterrupt as exc:
             print(f"\n[HỆ THỐNG] {exc}")
@@ -284,6 +393,10 @@ def record_cmd(
             config,
             no_gui=args.no_gui,
             max_frames=args.max_frames,
+            motion_gate=motion_gate,
+            motion_gate_config=gate_cfg,
+            use_grabber=use_grabber,
+            show_mask_preview=not args.hide_mask_preview,
         )
     return 0
 

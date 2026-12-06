@@ -14,16 +14,22 @@ from xiangqi_recorder.pipeline.runner import (
     run_recording_pipeline,
 )
 from xiangqi_recorder.pipeline.stream import MotionGateConfig
-from xiangqi_recorder.recognition import normalize_backend_name
+from xiangqi_recorder.recognition import is_yolo_backend, normalize_backend_name
 
 DEFAULT_CONFIG_PATH = Path("configs/default.yaml")
 
 CLI_BACKEND_CHOICES: tuple[str, ...] = (
     "yolo",
+    "yolo-hailo",
+    "yolo_hailo",
     "ric-cnn-hough",
     "ric-cnn-ellipse",
+    "ric-cnn-onnx-hough",
+    "ric-cnn-onnx-ellipse",
     "ric_cnn_hough",
     "ric_cnn_ellipse",
+    "ric_cnn_onnx_hough",
+    "ric_cnn_onnx_ellipse",
 )
 
 
@@ -43,7 +49,10 @@ def build_record_parser(prog: str = "xiangqi-record") -> argparse.ArgumentParser
         "--backend",
         choices=CLI_BACKEND_CHOICES,
         default=None,
-        help="Chọn bộ nhận diện quân cờ: yolo | ric-cnn-hough | ric-cnn-ellipse.",
+        help=(
+            "Chọn bộ nhận diện quân cờ: yolo | yolo-hailo | ric-cnn-hough | "
+            "ric-cnn-ellipse | ric-cnn-onnx-hough | ric-cnn-onnx-ellipse."
+        ),
     )
     parser.add_argument(
         "--source",
@@ -67,7 +76,7 @@ def build_record_parser(prog: str = "xiangqi-record") -> argparse.ArgumentParser
         "--model",
         type=str,
         default=None,
-        help="Ghi đè đường dẫn file trọng số mô hình (.pt hoặc .pth).",
+        help="Ghi đè đường dẫn file trọng số mô hình (.pt, .hef, .pth hoặc .onnx).",
     )
     parser.add_argument(
         "--orientation",
@@ -301,13 +310,13 @@ def resolve_record_config(args: argparse.Namespace) -> AppConfig:
         config.board.stable_frames_required = args.stable_frames
 
     if args.model is not None:
-        if config.backend == "yolo":
+        if is_yolo_backend(config.backend):
             config.yolo.model_path = args.model
         else:
             config.ric_cnn.model_path = args.model
 
     if args.conf is not None:
-        if config.backend == "yolo":
+        if is_yolo_backend(config.backend):
             config.yolo.conf_threshold = args.conf
         else:
             config.ric_cnn.conf_threshold = args.conf

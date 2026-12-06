@@ -12,12 +12,36 @@ WARPED_BOARD_HEIGHT = 900
 ORIENTATION_CYCLE: tuple[str, ...] = ("0", "90_cw", "90_ccw")
 
 DEFAULT_CONF_THRESHOLD = 0.5
+DEFAULT_NMS_IOU_THRESHOLD = 0.45
 DEFAULT_ANCHOR_X_RATIO = 0.50
 DEFAULT_ANCHOR_Y_RATIO = 0.50
 DEFAULT_MAX_DIST_THRESHOLD = 50.0
 DEFAULT_STABLE_FRAMES_REQUIRED = 12
 
+DEFAULT_HAILO_YOLO_MODEL = "models/yolo/yolo11m_chess_v1.3.hef"
+DEFAULT_ONNX_RIC_CNN_MODEL = "models/ric_cnn/ric_cnn_int8.onnx"
+
 IGNORE_CLASSES: frozenset[str] = frozenset({"None", "intersection"})
+
+# Bảng 16 lớp chuẩn của YOLO (.pt và .hef), khớp 1:1 với configs/classes.txt
+YOLO_CLASS_NAMES: tuple[str, ...] = (
+    "Black-Cannon",    # 0
+    "Black-Chariot",   # 1
+    "Black-Elephant",  # 2
+    "Black-General",   # 3
+    "Black-Guard",     # 4
+    "Black-Horse",     # 5
+    "Black-Soldier",   # 6
+    "None",            # 7 (không sử dụng)
+    "Red-Cannon",      # 8
+    "Red-Chariot",     # 9
+    "Red-Elephant",    # 10
+    "Red-General",     # 11
+    "Red-Guard",       # 12
+    "Red-Horse",       # 13
+    "Red-Soldier",     # 14
+    "intersection",    # 15 (không sử dụng)
+)
 
 # Tên class chuẩn khớp với configs/classes.txt và configs/dataset.yaml
 RED_CHARIOT_CLASS = "Red-Chariot"

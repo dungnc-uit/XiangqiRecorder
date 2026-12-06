@@ -25,7 +25,7 @@ from xiangqi_recorder.board.notation import (
 from xiangqi_recorder.config import AppConfig, load_config
 from xiangqi_recorder.constants import ORIENTATION_CYCLE
 from xiangqi_recorder.pipeline.runner import run_recording_pipeline
-from xiangqi_recorder.recognition import normalize_backend_name
+from xiangqi_recorder.recognition import is_yolo_backend, normalize_backend_name
 
 DEFAULT_CONFIG_PATH = Path("configs/default.yaml")
 DEFAULT_SCENARIOS_PATH = Path("configs/scenarios.yaml")
@@ -266,13 +266,13 @@ def build_scenario_config(
         cfg.board.stable_frames_required = scenario.stable_frames
 
     if scenario.model is not None:
-        if cfg.backend == "yolo":
+        if is_yolo_backend(cfg.backend):
             cfg.yolo.model_path = scenario.model
         else:
             cfg.ric_cnn.model_path = scenario.model
 
     if scenario.conf is not None:
-        if cfg.backend == "yolo":
+        if is_yolo_backend(cfg.backend):
             cfg.yolo.conf_threshold = scenario.conf
         else:
             cfg.ric_cnn.conf_threshold = scenario.conf

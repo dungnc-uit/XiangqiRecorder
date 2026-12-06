@@ -17,6 +17,7 @@ from xiangqi_recorder.constants import (
     DEFAULT_ANCHOR_Y_RATIO,
     DEFAULT_CONF_THRESHOLD,
     DEFAULT_MAX_DIST_THRESHOLD,
+    DEFAULT_NMS_IOU_THRESHOLD,
     DEFAULT_STABLE_FRAMES_REQUIRED,
     ORIENTATION_CYCLE,
 )
@@ -72,11 +73,13 @@ class BoardConfig:
 
 @dataclass
 class YoloConfig:
-    """Cấu hình mô hình nhận diện YOLO."""
+    """Cấu hình mô hình nhận diện YOLO (.pt hoặc Hailo .hef)."""
 
     model_path: str = "models/yolo/yolo_best_v3.pt"
     imgsz: int = 640
     conf_threshold: float = DEFAULT_CONF_THRESHOLD
+    iou_threshold: float = DEFAULT_NMS_IOU_THRESHOLD
+    classes_path: str | None = None
 
 
 @dataclass
@@ -105,11 +108,12 @@ class EllipseConfig:
 
 @dataclass
 class RicCnnConfig:
-    """Cấu hình mô hình phân loại quân cờ RIC-CNN."""
+    """Cấu hình mô hình phân loại quân cờ RIC-CNN (.pth hoặc ONNX .onnx)."""
 
     model_path: str = "models/ric_cnn/best_model.pth"
     conf_threshold: float = DEFAULT_CONF_THRESHOLD
     crop_box_size: int = 56
+    onnx_threads: int = 4
     hough: HoughConfig = field(default_factory=HoughConfig)
     ellipse: EllipseConfig = field(default_factory=EllipseConfig)
 
@@ -138,6 +142,9 @@ class AppConfig:
         hough_raw = ric_raw.get("hough") or {}
         ellipse_raw = ric_raw.get("ellipse") or {}
 
+        raw_classes_path = yolo_raw.get("classes_path")
+        classes_path = str(raw_classes_path) if raw_classes_path is not None else None
+
         return cls(
             backend=str(data.get("backend", "yolo")),
             source=str(data.get("source", cls.source)),
@@ -162,6 +169,10 @@ class AppConfig:
                 conf_threshold=float(
                     yolo_raw.get("conf_threshold", DEFAULT_CONF_THRESHOLD)
                 ),
+                iou_threshold=float(
+                    yolo_raw.get("iou_threshold", DEFAULT_NMS_IOU_THRESHOLD)
+                ),
+                classes_path=classes_path,
             ),
             ric_cnn=RicCnnConfig(
                 model_path=str(ric_raw.get("model_path", RicCnnConfig.model_path)),
@@ -169,6 +180,7 @@ class AppConfig:
                     ric_raw.get("conf_threshold", DEFAULT_CONF_THRESHOLD)
                 ),
                 crop_box_size=int(ric_raw.get("crop_box_size", RicCnnConfig.crop_box_size)),
+                onnx_threads=int(ric_raw.get("onnx_threads", RicCnnConfig.onnx_threads)),
                 hough=HoughConfig(
                     dp=float(hough_raw.get("dp", HoughConfig.dp)),
                     min_dist=float(hough_raw.get("min_dist", HoughConfig.min_dist)),

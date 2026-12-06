@@ -26,10 +26,14 @@ cnn = [
 camera = [
     "flask>=3.0",
 ]
+pi5 = [
+    "onnxruntime>=1.16",
+]
 all = [
     "ultralytics>=8.0",
     "torch>=2.0",
     "torchvision>=0.15",
+    "onnxruntime>=1.16",
     "flask>=3.0",
 ]
 dev = [

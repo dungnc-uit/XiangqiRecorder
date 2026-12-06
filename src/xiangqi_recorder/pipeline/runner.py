@@ -187,13 +187,16 @@ def run_recording_pipeline(
                         first_frame.shape[0] + pad_top + pad_bottom,
                     )
 
+    owns_detector = detector is None
+    active_detector: PieceDetector | None = detector
     try:
         if corners_override is not None:
             corners = [[float(pt[0]), float(pt[1])] for pt in corners_override]
         else:
             corners = load_corners(config.corners_file, target_image_size=frame_size)
 
-        active_detector = detector if detector is not None else create_detector(config)
+        if active_detector is None:
+            active_detector = create_detector(config)
 
         anchor_x = config.board.anchor_x
         anchor_y = config.board.anchor_y
@@ -296,6 +299,10 @@ def run_recording_pipeline(
             )
         elapsed = time.perf_counter() - run_start
     finally:
+        if owns_detector and active_detector is not None:
+            close_fn = getattr(active_detector, "close", None)
+            if callable(close_fn):
+                close_fn()
         if grabber is not None and owns_grabber:
             if owns_cap:
                 grabber.release()
@@ -369,8 +376,11 @@ def run_auto_recording_pipeline(
     else:
         stream_cap = active_cap
 
+    owns_detector = detector is None
+    active_detector: PieceDetector | None = detector
     try:
-        active_detector = detector if detector is not None else create_detector(config)
+        if active_detector is None:
+            active_detector = create_detector(config)
         init_result, first_valid_frame = run_auto_calibration_loop(
             stream_cap,
             active_detector,
@@ -414,6 +424,10 @@ def run_auto_recording_pipeline(
         )
         return init_result, recorder
     finally:
+        if owns_detector and active_detector is not None:
+            close_fn = getattr(active_detector, "close", None)
+            if callable(close_fn):
+                close_fn()
         if grabber is not None and owns_grabber:
             if owns_cap:
                 grabber.release()
